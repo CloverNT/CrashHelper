@@ -1,9 +1,9 @@
 {
-  "name": "MyNativePlugin",
+  "name": "CrashHelper",
   "type": "native",
   "version": "0.1.0",
-  "author": "your-name",
-  "description": "CloverNT Native Plugin Template",
+  "author": "CloverNT",
+  "description": "Generate minidump and debug info when QQ crashed.",
   "platform": "@PLUGIN_PLATFORM@",
   "entry": "@PLUGIN_ENTRY@"
 }

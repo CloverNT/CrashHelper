@@ -15,8 +15,36 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(CRASHHELPER_BUILD_TESTS "Build standalone crash backend self-test executable" OFF)
+
+if (MSVC AND CMAKE_GENERATOR_PLATFORM)
+    set(_crashhelper_arch_raw "${CMAKE_GENERATOR_PLATFORM}")
+elseif (CMAKE_SYSTEM_PROCESSOR)
+    set(_crashhelper_arch_raw "${CMAKE_SYSTEM_PROCESSOR}")
+else ()
+    set(_crashhelper_arch_raw "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+endif ()
+string(TOLOWER "${_crashhelper_arch_raw}" _crashhelper_arch_lower)
+
+if (_crashhelper_arch_lower MATCHES "^(arm64|aarch64)$")
+    set(CRASHHELPER_ARCH_MACRO CloverNT_ARCH_ARM64)
+elseif (_crashhelper_arch_lower MATCHES "^(x86_64|amd64|x64)$")
+    set(CRASHHELPER_ARCH_MACRO CloverNT_ARCH_X64)
+else ()
+    message(FATAL_ERROR "Unsupported target architecture: ${_crashhelper_arch_raw} (expected x64 or ARM64)")
+endif ()
+
+if (WIN32)
+    set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_WINDOWS)
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_LINUX)
+else ()
+    message(FATAL_ERROR "Unsupported operating system: ${CMAKE_SYSTEM_NAME}")
+endif ()
+
 include(FetchContent)
-set(CLOVERNT_GENERATE_DTS OFF CACHE BOOL "" FORCE) # trash
+set(CLOVERNT_GENERATE_DTS OFF CACHE BOOL "" FORCE)
+set(CLOVERNT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(CloverCore
         GIT_REPOSITORY https://github.com/CloverNT/CloverCore.git
         GIT_TAG main
@@ -25,16 +53,60 @@ FetchContent_Declare(CloverCore
 )
 FetchContent_MakeAvailable(CloverCore)
 
-add_library(${PROJECT_NAME} SHARED src/main.cpp) # add your source files here
+set(CRASHHELPER_ENGINE_SOURCES
+        src/Common/CrashFormatter.cpp
+)
+
+if (WIN32)
+    list(APPEND CRASHHELPER_ENGINE_SOURCES
+            src/Platform/Windows/WinCrashBackend.cpp
+            src/Platform/Windows/WinDumpWriter.cpp
+    )
+else ()
+    list(APPEND CRASHHELPER_ENGINE_SOURCES
+            src/Platform/Linux/ProcMaps.cpp
+            src/Platform/Linux/LinuxDumpWriter.cpp
+            src/Platform/Linux/LinuxCrashBackend.cpp
+    )
+endif ()
+
+set(CRASHHELPER_PLUGIN_SOURCES
+        src/Main.cpp
+        src/Config/CrashConfig.cpp
+        src/Guard/TakeoverGuard.cpp
+        ${CRASHHELPER_ENGINE_SOURCES}
+)
+
+add_library(${PROJECT_NAME} SHARED ${CRASHHELPER_PLUGIN_SOURCES})
 set_target_properties(${PROJECT_NAME} PROPERTIES
-        PREFIX "" # libfoo.so -> foo.so
+        PREFIX ""
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
 )
-target_include_directories(${PROJECT_NAME} PRIVATE "${clovercore_SOURCE_DIR}/include")
+get_target_property(_clover_runtime_includes CloverNT::Runtime INTERFACE_INCLUDE_DIRECTORIES)
 
+target_include_directories(${PROJECT_NAME} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${clovercore_SOURCE_DIR}/include"
+        ${_clover_runtime_includes}
+)
+if (EXISTS "${CMAKE_BINARY_DIR}/_libcxx_guard")
+    target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${CMAKE_BINARY_DIR}/_libcxx_guard")
+endif ()
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+        ${CRASHHELPER_SYSTEM_MACRO}
+        ${CRASHHELPER_ARCH_MACRO}
+        $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
+)
+if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc /W4)
+else ()
+    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra)
+endif ()
+
+target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 if (WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE CloverCore)
+    target_link_libraries(${PROJECT_NAME} PRIVATE CloverCore CloverNT::Runtime)
 else ()
     target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--exclude-libs,ALL")
 endif ()
@@ -43,6 +115,27 @@ set(LIBCXX_GITHUB_REPO "CloverNT/libcxx-build")
 set(LIBCXX_ABI_NAMESPACE "__Cr")
 include("${clovercore_SOURCE_DIR}/cmake/Libc++.cmake")
 target_use_libcxx(${PROJECT_NAME})
+
+if (CRASHHELPER_BUILD_TESTS)
+    find_package(Threads REQUIRED)
+    add_executable(CrashHelperSelfTest
+            tests/SelfTestMain.cpp
+            ${CRASHHELPER_ENGINE_SOURCES}
+    )
+    target_include_directories(CrashHelperSelfTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(CrashHelperSelfTest PRIVATE
+            ${CRASHHELPER_SYSTEM_MACRO}
+            ${CRASHHELPER_ARCH_MACRO}
+            $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
+    )
+    if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(CrashHelperSelfTest PRIVATE /EHsc /W4)
+    else ()
+        target_compile_options(CrashHelperSelfTest PRIVATE -Wall -Wextra)
+    endif ()
+    target_link_libraries(CrashHelperSelfTest PRIVATE Threads::Threads)
+    target_use_libcxx(CrashHelperSelfTest)
+endif ()
 
 set(PLUGIN_DIST "${CMAKE_BINARY_DIR}/dist/${PROJECT_NAME}")
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
