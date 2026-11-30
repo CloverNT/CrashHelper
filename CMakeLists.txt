@@ -14,6 +14,7 @@ endif ()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 option(CRASHHELPER_BUILD_TESTS "Build standalone crash backend self-test executable" OFF)
 
@@ -123,6 +124,9 @@ if (CRASHHELPER_BUILD_TESTS)
             ${CRASHHELPER_ENGINE_SOURCES}
     )
     target_include_directories(CrashHelperSelfTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    if (EXISTS "${CMAKE_BINARY_DIR}/_libcxx_guard")
+        target_include_directories(CrashHelperSelfTest SYSTEM PRIVATE "${CMAKE_BINARY_DIR}/_libcxx_guard")
+    endif ()
     target_compile_definitions(CrashHelperSelfTest PRIVATE
             ${CRASHHELPER_SYSTEM_MACRO}
             ${CRASHHELPER_ARCH_MACRO}

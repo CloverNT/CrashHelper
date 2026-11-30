@@ -17,7 +17,7 @@
 
 namespace CrashHelper {
 
-static std::atomic<bool> GuardHookActive{false};
+static std::atomic GuardHookActive{false};
 
 static bool isCrashReporterModule(const std::string_view BaseName) {
     std::string Lower(BaseName);
@@ -74,20 +74,20 @@ static CloverNT::Memory::Address resolveLibcSymbol(const char* Name, const void*
 }
 
 static int detourSigaction(
-        CloverNT::Memory::Hook::OriginalFunction<int(int, const struct sigaction*, struct sigaction*)>& Original,
-        int                                                                                             Signo,
+        const CloverNT::Memory::Hook::OriginalFunction<int(int, const struct sigaction*, struct sigaction*)>& Original,
+        const int                                                                                             Signo,
         const struct sigaction*                                                                         NewAct,
         struct sigaction*                                                                               OldAct) {
     if (GuardHookActive.load(std::memory_order_acquire) && Backend::interceptExternalSigaction(Signo, NewAct, OldAct)) {
         return 0;
     }
-    in return Original(Signo, NewAct, OldAct);
+    return Original(Signo, NewAct, OldAct);
 }
 
 static void (*detourSignal(CloverNT::Memory::Hook::OriginalFunction<void (*(int, void (*)(int)))(int)>& Original,
-                           int                                                                          Signo,
+                           const int                                                                    Signo,
                            void (*NewHandler)(int)))(int) {
-    void (*Previous)(int) = SIG_DFL;
+    auto Previous = SIG_DFL;
     if (GuardHookActive.load(std::memory_order_acquire) &&
         Backend::interceptExternalSignal(Signo, NewHandler, &Previous)) {
         return Previous;

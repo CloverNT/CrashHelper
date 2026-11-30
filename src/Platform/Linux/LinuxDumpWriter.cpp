@@ -21,9 +21,7 @@
 
 #if defined(__x86_64__)
     #include <cpuid.h>
-#elif defined(__aarch64__)
-    #include <asm/ptrace.h>
-#else
+#elif !defined(__aarch64__)
     #error "LinuxDumpWriter supports only x86_64 and aarch64"
 #endif
 
@@ -47,10 +45,10 @@ namespace {
 
     class MinidumpFileWriter {
     public:
-        explicit MinidumpFileWriter(int Fd) noexcept : FileFd(Fd) {}
+        explicit MinidumpFileWriter(const int Fd) noexcept : FileFd(Fd) {}
 
-        [[nodiscard]] bool reserve(size_t Size, uint32_t& OutRva) noexcept {
-            const uint64_t Aligned = (NextOffset + 7ULL) & ~uint64_t{7ULL};
+        [[nodiscard]] bool reserve(const size_t Size, uint32_t& OutRva) noexcept {
+            const uint64_t Aligned = NextOffset + 7ULL & ~uint64_t{7ULL};
             if (Aligned + Size > UINT32_MAX) {
                 Healthy = false;
                 return false;
@@ -77,7 +75,7 @@ namespace {
             return true;
         }
 
-        [[nodiscard]] bool append(const void* Data, size_t Size, Mdmp::LocationDescriptor& OutLoc) noexcept {
+        [[nodiscard]] bool append(const void* Data, const size_t Size, Mdmp::LocationDescriptor& OutLoc) noexcept {
             uint32_t Rva = 0;
             if (!reserve(Size, Rva))
                 return false;
@@ -105,11 +103,11 @@ namespace {
     };
 
     struct RawLinuxDirent64 {
-        uint64_t       Inode;
-        int64_t        Off;
-        unsigned short Reclen;
-        unsigned char  Type;
-        char           Name[1];
+        [[maybe_unused]] uint64_t       Inode;
+        [[maybe_unused]] int64_t        Off;
+        [[maybe_unused]] unsigned short Reclen;
+        [[maybe_unused]] unsigned char  Type;
+        [[maybe_unused]] char           Name[1];
     };
 
 } // namespace
@@ -177,7 +175,7 @@ static void fillContextFromPtraceRegs(const user_regs_struct&   Regs,
 
 static void fillContextFromUcontext(const ucontext_t&   Uc,
                                     const uint8_t*      FpState,
-                                    bool                HasFpState,
+                                    const bool          HasFpState,
                                     Mdmp::ContextAmd64& Out) noexcept {
     Out                 = Mdmp::ContextAmd64{};
     const greg_t* Gregs = Uc.uc_mcontext.gregs;
@@ -210,16 +208,16 @@ static void fillContextFromUcontext(const ucontext_t&   Uc,
     }
 }
 
-static bool readPtraceContext(pid_t Tid, Mdmp::ContextAmd64& Out) noexcept {
+static bool readPtraceContext(const pid_t Tid, Mdmp::ContextAmd64& Out) noexcept {
     user_regs_struct Regs{};
-    iovec            GpIov{&Regs, sizeof(Regs)};
+    iovec            GpIov{.iov_base = &Regs, .iov_len = sizeof(Regs)};
     if (ptrace(PTRACE_GETREGSET, Tid, reinterpret_cast<void*>(NT_PRSTATUS), &GpIov) != 0 &&
         ptrace(PTRACE_GETREGS, Tid, nullptr, &Regs) != 0) {
         return false;
     }
 
     user_fpregs_struct FpRegs{};
-    iovec              FpIov{&FpRegs, sizeof(FpRegs)};
+    iovec              FpIov{.iov_base = &FpRegs, .iov_len = sizeof(FpRegs)};
     const bool         HasFp = ptrace(PTRACE_GETREGSET, Tid, reinterpret_cast<void*>(NT_PRFPREG), &FpIov) == 0 ||
                                ptrace(PTRACE_GETFPREGS, Tid, nullptr, &FpRegs) == 0;
     fillContextFromPtraceRegs(Regs, HasFp ? &FpRegs : nullptr, Out);
@@ -228,7 +226,7 @@ static bool readPtraceContext(pid_t Tid, Mdmp::ContextAmd64& Out) noexcept {
 
 #elif defined(__aarch64__)
 
-static void fillContextFromPtraceRegs(const user_pt_regs&       Regs,
+static void fillContextFromPtraceRegs(const user_regs_struct&   Regs,
                                       const user_fpsimd_struct* FpSimd,
                                       Mdmp::ContextArm64&       Out) noexcept {
     Out              = Mdmp::ContextArm64{};
@@ -263,8 +261,8 @@ static void fillContextFromUcontext(const ucontext_t&   Uc,
 }
 
 static bool readPtraceContext(pid_t Tid, Mdmp::ContextArm64& Out) noexcept {
-    user_pt_regs Regs{};
-    iovec        GpIov{&Regs, sizeof(Regs)};
+    user_regs_struct Regs{};
+    iovec            GpIov{&Regs, sizeof(Regs)};
     if (ptrace(PTRACE_GETREGSET, Tid, reinterpret_cast<void*>(NT_PRSTATUS), &GpIov) != 0) {
         return false;
     }
@@ -278,7 +276,7 @@ static bool readPtraceContext(pid_t Tid, Mdmp::ContextArm64& Out) noexcept {
 
 #endif
 
-static bool attachAndStopThread(pid_t Tid) noexcept {
+static bool attachAndStopThread(const pid_t Tid) noexcept {
     if (ptrace(PTRACE_SEIZE, Tid, nullptr, nullptr) == 0) {
         if (ptrace(PTRACE_INTERRUPT, Tid, nullptr, nullptr) != 0) {
             ptrace(PTRACE_DETACH, Tid, nullptr, nullptr);
@@ -303,7 +301,7 @@ static bool attachAndStopThread(pid_t Tid) noexcept {
     return true;
 }
 
-static const char* signalName(int Signo) noexcept {
+static const char* signalName(const int Signo) noexcept {
     switch (Signo) {
     case SIGSEGV:
         return "SIGSEGV";
@@ -325,9 +323,8 @@ static const char* signalName(int Signo) noexcept {
 }
 
 static std::string_view moduleBaseName(const ModuleEntry& Mod) noexcept {
-    std::string_view Full(Mod.Path, Mod.PathLen);
-    const size_t     Slash = Full.rfind('/');
-    if (Slash != std::string_view::npos && Slash + 1 < Full.size())
+    const std::string_view Full(Mod.Path, Mod.PathLen);
+    if (const size_t Slash = Full.rfind('/'); Slash != std::string_view::npos && Slash + 1 < Full.size())
         return Full.substr(Slash + 1);
     return Full;
 }
@@ -340,7 +337,8 @@ static void appendBuildIdHex(FixedBufferWriter& Out, const ModuleEntry& Mod) noe
         Out.appendHex(Mod.BuildId[Idx], 2, false, false);
 }
 
-static void appendAddressWithModule(FixedBufferWriter& Out, uint64_t Address, const ProcMapsTable& Maps) noexcept {
+static void
+appendAddressWithModule(FixedBufferWriter& Out, const uint64_t Address, const ProcMapsTable& Maps) noexcept {
     Out.appendPtr(Address);
     const ModuleEntry* Mod = Maps.findModuleAt(Address);
     if (Mod == nullptr || Address < Mod->Base)
@@ -407,6 +405,38 @@ namespace {
 
 } // namespace
 
+int ChildArtifactBuilder::run() noexcept {
+    if (!Arena.init(ArenaCapacity))
+        return 0;
+
+    Scratch = static_cast<uint8_t*>(Arena.alloc(CopyChunkBytes, 16));
+    if (Scratch == nullptr)
+        return 0;
+
+    collectThreads();
+    if (Threads == nullptr || ThreadCount == 0)
+        return 0;
+
+    Memory.init(Payload.Pid, &Payload);
+    readSafeCallerMessage();
+
+    MapsText = readProcPidFile("maps", MapsSize);
+    if (MapsText != nullptr) {
+        MapsTable.parseMaps(MapsText, MapsSize, Arena);
+        MapsTable.collectModules(Memory, Arena, Scratch, CopyChunkBytes);
+    }
+
+    const bool DumpOk   = generateMinidump();
+    const bool ReportOk = generateDiagnosticReport(DumpOk);
+
+    int ResultMask = 0;
+    if (DumpOk)
+        ResultMask |= ChildDumpOkBit;
+    if (ReportOk)
+        ResultMask |= ChildReportOkBit;
+    return ResultMask;
+}
+
 char* ChildArtifactBuilder::readFileIntoArena(const char* Path, size_t& OutSize) noexcept {
     OutSize      = 0;
     const int Fd = open(Path, O_RDONLY | O_CLOEXEC);
@@ -446,7 +476,7 @@ char* ChildArtifactBuilder::readProcPidFile(const char* SubPath, size_t& OutSize
     return readFileIntoArena(PathBuf, OutSize);
 }
 
-size_t ChildArtifactBuilder::enumerateThreadIds(pid_t* OutTids, size_t MaxCount) const noexcept {
+size_t ChildArtifactBuilder::enumerateThreadIds(pid_t* OutTids, const size_t MaxCount) const noexcept {
     char TaskDir[64];
     FixedBufferWriter(TaskDir, sizeof(TaskDir))
             .appendStr("/proc/")
@@ -536,15 +566,14 @@ void ChildArtifactBuilder::readSafeCallerMessage() noexcept {
 
 void ChildArtifactBuilder::addStream(Mdmp::StreamType Type, const Mdmp::LocationDescriptor& Loc) noexcept {
     if (StreamCount < MaxStreams)
-        Directory[StreamCount++] = {static_cast<uint32_t>(Type), Loc};
+        Directory[StreamCount++] = {.StreamTypeVal = static_cast<uint32_t>(Type), .Location = Loc};
 }
 
-bool ChildArtifactBuilder::copyProcessMemory(uint64_t Address, size_t Size, uint32_t Rva) noexcept {
+bool ChildArtifactBuilder::copyProcessMemory(const uint64_t Address, const size_t Size, const uint32_t Rva) noexcept {
     size_t Done = 0;
     while (Done < Size) {
-        const size_t Chunk = (Size - Done) < CopyChunkBytes ? (Size - Done) : CopyChunkBytes;
-        const size_t Got   = Memory.read(Address + Done, Scratch, Chunk);
-        if (Got < Chunk)
+        const size_t Chunk = Size - Done < CopyChunkBytes ? Size - Done : CopyChunkBytes;
+        if (const size_t Got = Memory.read(Address + Done, Scratch, Chunk); Got < Chunk)
             std::memset(Scratch + Got, 0, Chunk - Got);
         if (!Writer->writeAt(Rva + Done, Scratch, Chunk))
             return false;
@@ -553,7 +582,7 @@ bool ChildArtifactBuilder::copyProcessMemory(uint64_t Address, size_t Size, uint
     return true;
 }
 
-bool ChildArtifactBuilder::writeMinidumpString(const char* Utf8, size_t Len, uint32_t& OutRva) noexcept {
+bool ChildArtifactBuilder::writeMinidumpString(const char* Utf8, const size_t Len, uint32_t& OutRva) noexcept {
     const size_t MaxUnits = Len + 1;
     auto*        RawBuf   = Arena.allocArray<uint16_t>(MaxUnits + 3);
     if (RawBuf == nullptr)
@@ -583,7 +612,7 @@ bool ChildArtifactBuilder::writeThreadListStream() noexcept {
 
         const uint64_t Sp = contextSp(Thr.Context);
         if (const MemoryMapping* StackMap = MapsTable.findStackMapping(Sp)) {
-            uint64_t Start = Sp > StackRedZone ? (Sp - StackRedZone) & ~uint64_t{15ULL} : 0;
+            uint64_t Start = Sp > StackRedZone ? Sp - StackRedZone & ~uint64_t{15ULL} : 0;
             if (Start < StackMap->Start)
                 Start = StackMap->Start;
 
@@ -593,11 +622,11 @@ bool ChildArtifactBuilder::writeThreadListStream() noexcept {
                 End = Base + Payload.MaxStackBytes;
 
             if (End > Start) {
-                uint32_t   StackRva   = 0;
-                const auto StackBytes = static_cast<size_t>(End - Start);
-                if (Writer->reserve(StackBytes, StackRva) && copyProcessMemory(Start, StackBytes, StackRva)) {
+                const auto StackBytes = End - Start;
+                if (uint32_t StackRva = 0;
+                    Writer->reserve(StackBytes, StackRva) && copyProcessMemory(Start, StackBytes, StackRva)) {
                     Thr.Stack.StartOfMemoryRange = Start;
-                    Thr.Stack.Memory             = {static_cast<uint32_t>(StackBytes), StackRva};
+                    Thr.Stack.Memory             = {.DataSize = static_cast<uint32_t>(StackBytes), .Rva = StackRva};
                 }
             }
         }
@@ -609,7 +638,7 @@ bool ChildArtifactBuilder::writeThreadListStream() noexcept {
         (void) Writer->writeAt(ListRva + sizeof(uint32_t) + sizeof(Mdmp::Thread) * Idx, &RawThread, sizeof(RawThread));
     }
 
-    addStream(Mdmp::StreamType::ThreadList, {static_cast<uint32_t>(ListBytes), ListRva});
+    addStream(Mdmp::StreamType::ThreadList, {.DataSize = static_cast<uint32_t>(ListBytes), .Rva = ListRva});
     return Writer->ok();
 }
 
@@ -633,7 +662,7 @@ bool ChildArtifactBuilder::writeMemoryListStream() noexcept {
     if (Count > 0) {
         (void) Writer->writeAt(Rva + sizeof(uint32_t), Ranges, sizeof(Mdmp::MemoryDescriptor) * Count);
     }
-    addStream(Mdmp::StreamType::MemoryList, {static_cast<uint32_t>(StreamBytes), Rva});
+    addStream(Mdmp::StreamType::MemoryList, {.DataSize = static_cast<uint32_t>(StreamBytes), .Rva = Rva});
     return Writer->ok();
 }
 
@@ -649,24 +678,24 @@ bool ChildArtifactBuilder::writeModuleListStream() noexcept {
     (void) Writer->writeAt(ListRva, &Count32, sizeof(Count32));
 
     for (size_t Idx = 0; Idx < ModCount; ++Idx) {
-        const ModuleEntry& Entry = Mods[Idx];
-        Mdmp::Module       RawMod{};
-        RawMod.BaseOfImage       = Entry.Base;
-        const uint64_t ImageSpan = Entry.End - Entry.Base;
+        const auto& [Base, End, Path, PathLen, BuildId, BuildIdSize] = Mods[Idx];
+        Mdmp::Module RawMod{};
+        RawMod.BaseOfImage       = Base;
+        const uint64_t ImageSpan = End - Base;
         RawMod.SizeOfImage       = ImageSpan > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(ImageSpan);
-        (void) writeMinidumpString(Entry.Path, Entry.PathLen, RawMod.ModuleNameRva);
+        (void) writeMinidumpString(Path, PathLen, RawMod.ModuleNameRva);
 
-        if (Entry.BuildIdSize != 0) {
+        if (BuildIdSize != 0) {
             uint8_t CvBuf[sizeof(uint32_t) + MaxBuildIdBytes];
             std::memcpy(CvBuf, &Mdmp::CvSignatureElf, sizeof(uint32_t));
-            std::memcpy(CvBuf + sizeof(uint32_t), Entry.BuildId, Entry.BuildIdSize);
-            (void) Writer->append(CvBuf, sizeof(uint32_t) + Entry.BuildIdSize, RawMod.CvRecord);
+            std::memcpy(CvBuf + sizeof(uint32_t), BuildId, BuildIdSize);
+            (void) Writer->append(CvBuf, sizeof(uint32_t) + BuildIdSize, RawMod.CvRecord);
         }
 
         (void) Writer->writeAt(ListRva + sizeof(uint32_t) + sizeof(Mdmp::Module) * Idx, &RawMod, sizeof(RawMod));
     }
 
-    addStream(Mdmp::StreamType::ModuleList, {static_cast<uint32_t>(ListBytes), ListRva});
+    addStream(Mdmp::StreamType::ModuleList, {.DataSize = static_cast<uint32_t>(ListBytes), .Rva = ListRva});
     return Writer->ok();
 }
 
@@ -737,9 +766,9 @@ bool ChildArtifactBuilder::writeSystemInfoStream() noexcept {
     if (uname(&Uts) == 0) {
         uint32_t    Parts[3] = {};
         const char* Cur      = Uts.release;
-        for (int PartIdx = 0; PartIdx < 3; ++PartIdx) {
+        for (unsigned int& Part: Parts) {
             while (*Cur >= '0' && *Cur <= '9')
-                Parts[PartIdx] = Parts[PartIdx] * 10 + static_cast<uint32_t>(*Cur++ - '0');
+                Part = Part * 10 + static_cast<uint32_t>(*Cur++ - '0');
             if (*Cur != '.')
                 break;
             ++Cur;
@@ -767,7 +796,7 @@ bool ChildArtifactBuilder::writeSystemInfoStream() noexcept {
     return true;
 }
 
-bool ChildArtifactBuilder::writeRawFileStream(Mdmp::StreamType Type, const char* Path) noexcept {
+bool ChildArtifactBuilder::writeRawFileStream(const Mdmp::StreamType Type, const char* Path) noexcept {
     size_t      Size    = 0;
     const char* Content = readFileIntoArena(Path, Size);
     if (Content == nullptr || Size == 0)
@@ -779,7 +808,7 @@ bool ChildArtifactBuilder::writeRawFileStream(Mdmp::StreamType Type, const char*
     return true;
 }
 
-bool ChildArtifactBuilder::writeProcPidStream(Mdmp::StreamType Type, const char* SubPath) noexcept {
+bool ChildArtifactBuilder::writeProcPidStream(const Mdmp::StreamType Type, const char* SubPath) noexcept {
     size_t      Size    = 0;
     const char* Content = readProcPidFile(SubPath, Size);
     if (Content == nullptr || Size == 0)
@@ -842,8 +871,7 @@ bool ChildArtifactBuilder::generateMinidump() noexcept {
     (void) writeSystemInfoStream();
 
     if (MapsText != nullptr && MapsSize > 0) {
-        Mdmp::LocationDescriptor MapsLoc{};
-        if (FileWriter.append(MapsText, MapsSize, MapsLoc))
+        if (Mdmp::LocationDescriptor MapsLoc{}; FileWriter.append(MapsText, MapsSize, MapsLoc))
             addStream(Mdmp::StreamType::LinuxMaps, MapsLoc);
     }
 
@@ -866,6 +894,118 @@ bool ChildArtifactBuilder::generateMinidump() noexcept {
     close(DumpFd);
     Writer = nullptr;
     return FileWriter.ok();
+}
+
+bool ChildArtifactBuilder::generateDiagnosticReport(const bool DumpOk) noexcept {
+    if (!Payload.WriteCrashReport || Payload.ReportPath[0] == '\0')
+        return false;
+
+    auto* ReportBuf = static_cast<char*>(Arena.alloc(ReportBufferBytes, 16));
+    if (ReportBuf == nullptr)
+        return false;
+
+    const auto& [QQVersion, CloverVersion, PluginVersion, StartTimeUtc, LoadedPlugins] =
+            RuntimeSnapshotStore::instance().current();
+    FixedBufferWriter Out(ReportBuf, ReportBufferBytes);
+
+    Out.appendStr("=== CrashHelper Diagnostic Report ===").appendNewline();
+    Out.appendStr("Timestamp     : ");
+    formatUtcIso8601(Payload.CrashUtc, Out);
+    Out.appendNewline();
+
+#if defined(__aarch64__)
+    Out.appendStr("Platform      : Linux ARM64 (aarch64)");
+#else
+    Out.appendStr("Platform      : Linux x86_64");
+#endif
+    utsname Uts{};
+    if (uname(&Uts) == 0)
+        Out.appendStr(" (kernel ").appendStr(Uts.release).appendChar(')');
+    Out.appendNewline();
+
+    Out.appendStr("Process ID    : ").appendDec(static_cast<uint64_t>(Payload.Pid)).appendNewline();
+    Out.appendStr("Crash Thread  : ")
+            .appendDec(static_cast<uint64_t>(Payload.CrashTid))
+            .appendStr(" (threads captured: ")
+            .appendDec(ThreadCount)
+            .appendChar(')')
+            .appendNewline();
+    Out.appendStr("QQ Version    : ").appendStr(QQVersion).appendNewline();
+    Out.appendStr("CloverNT      : ").appendStr(CloverVersion).appendNewline();
+    Out.appendStr("CrashHelper   : ").appendStr(PluginVersion).appendNewline();
+    if (StartTimeUtc[0] != '\0') {
+        Out.appendStr("Started At    : ").appendStr(StartTimeUtc).appendNewline();
+    }
+    Out.appendStr("Minidump      : ")
+            .appendStr(Payload.DumpPath)
+            .appendStr(DumpOk ? " [OK]" : " [FAILED]")
+            .appendNewline();
+    Out.appendNewline();
+
+    Out.appendStr("--- Crash Summary ---").appendNewline();
+    Out.appendStr("Reason        : ")
+            .appendStr(crashReasonName(Payload.Reason))
+            .appendStr(" (")
+            .appendDec(Payload.Reason)
+            .appendChar(')')
+            .appendNewline();
+
+    if (Payload.SignalNumber != 0) {
+        Out.appendStr("Signal        : ")
+                .appendStr(signalName(Payload.SignalNumber))
+                .appendStr(" (")
+                .appendDec(static_cast<uint64_t>(Payload.SignalNumber))
+                .appendStr(", si_code=")
+                .appendSignedDec(Payload.SigInfo.si_code)
+                .appendChar(')')
+                .appendNewline();
+        Out.appendStr("Fault Address : ")
+                .appendPtr(reinterpret_cast<uint64_t>(Payload.SigInfo.si_addr))
+                .appendNewline();
+    }
+
+    Out.appendStr("Faulting IP   : ");
+    appendAddressWithModule(Out, contextIp(Threads[0].Context), MapsTable);
+    Out.appendNewline();
+
+    if (SafeMessage[0] != '\0')
+        Out.appendStr("Message       : ").appendStr(SafeMessage).appendNewline();
+
+    Out.appendNewline();
+    Out.appendStr("--- Registers (Crashing Thread) ---").appendNewline();
+    appendRegistersReport(Out, Threads[0].Context);
+
+    Out.appendNewline();
+    Out.appendStr("--- Call Stack (Crashing Thread) ---").appendNewline();
+    appendCallStackReport(Out, Threads[0].Context);
+
+    if (LoadedPlugins[0] != '\0') {
+        Out.appendNewline();
+        Out.appendStr("--- Loaded CloverNT Plugins ---").appendNewline();
+        Out.appendStr(LoadedPlugins).appendNewline();
+    }
+
+    const int LogFd = open(Payload.ReportPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (LogFd < 0)
+        return false;
+
+    const char* Data      = Out.c_str();
+    size_t      Remaining = Out.size();
+    bool        WriteOk   = true;
+    while (Remaining > 0) {
+        const ssize_t Written = write(LogFd, Data, Remaining);
+        if (Written < 0 && errno == EINTR)
+            continue;
+        if (Written <= 0) {
+            WriteOk = false;
+            break;
+        }
+        Data += Written;
+        Remaining -= static_cast<size_t>(Written);
+    }
+    fsync(LogFd);
+    close(LogFd);
+    return WriteOk;
 }
 
 void ChildArtifactBuilder::appendRegistersReport(FixedBufferWriter&            Out,
@@ -950,12 +1090,11 @@ void ChildArtifactBuilder::appendCallStackReport(FixedBufferWriter&            O
         Out.appendStr("  #").appendDec(Printed++, 2).appendChar(' ');
         appendAddressWithModule(Out, RetAddr, MapsTable);
         Out.appendNewline();
-        if (NextFp <= Fp || NextFp - Fp > (uint64_t{1} << 20))
+        if (NextFp <= Fp || NextFp - Fp > uint64_t{1} << 20)
             break;
         Fp = NextFp;
     }
 
-    // Fallback heuristic scan if frame pointers were omitted.
     if (Printed <= 2 && Sp != 0) {
         const uint64_t   AlignedSp = Sp & ~uint64_t{7ULL};
         constexpr size_t ScanWords = 256;
@@ -963,158 +1102,14 @@ void ChildArtifactBuilder::appendCallStackReport(FixedBufferWriter&            O
         const size_t     GotBytes  = Memory.read(AlignedSp, Words, sizeof(Words));
         const size_t     WordCount = GotBytes / sizeof(uint64_t);
         for (size_t Idx = 0; Idx < WordCount && Printed < 24; ++Idx) {
-            const uint64_t       Candidate = Words[Idx];
-            const MemoryMapping* Map       = MapsTable.findMappingAt(Candidate);
-            if (Map == nullptr || !Map->Executable)
+            const uint64_t Candidate = Words[Idx];
+            if (const MemoryMapping* Map = MapsTable.findMappingAt(Candidate); Map == nullptr || !Map->Executable)
                 continue;
             Out.appendStr("  #").appendDec(Printed++, 2).appendChar(' ');
             appendAddressWithModule(Out, Candidate, MapsTable);
             Out.appendStr(" [scan]").appendNewline();
         }
     }
-}
-
-bool ChildArtifactBuilder::generateDiagnosticReport(bool DumpOk) noexcept {
-    if (!Payload.WriteCrashReport || Payload.ReportPath[0] == '\0')
-        return false;
-
-    auto* ReportBuf = static_cast<char*>(Arena.alloc(ReportBufferBytes, 16));
-    if (ReportBuf == nullptr)
-        return false;
-
-    const RuntimeSnapshot& Snap = RuntimeSnapshotStore::instance().current();
-    FixedBufferWriter      Out(ReportBuf, ReportBufferBytes);
-
-    Out.appendStr("=== CrashHelper Diagnostic Report ===").appendNewline();
-    Out.appendStr("Timestamp     : ");
-    formatUtcIso8601(Payload.CrashUtc, Out);
-    Out.appendNewline();
-
-#if defined(__aarch64__)
-    Out.appendStr("Platform      : Linux ARM64 (aarch64)");
-#else
-    Out.appendStr("Platform      : Linux x86_64");
-#endif
-    utsname Uts{};
-    if (uname(&Uts) == 0)
-        Out.appendStr(" (kernel ").appendStr(Uts.release).appendChar(')');
-    Out.appendNewline();
-
-    Out.appendStr("Process ID    : ").appendDec(static_cast<uint64_t>(Payload.Pid)).appendNewline();
-    Out.appendStr("Crash Thread  : ")
-            .appendDec(static_cast<uint64_t>(Payload.CrashTid))
-            .appendStr(" (threads captured: ")
-            .appendDec(ThreadCount)
-            .appendChar(')')
-            .appendNewline();
-    Out.appendStr("QQ Version    : ").appendStr(Snap.QQVersion).appendNewline();
-    Out.appendStr("CloverNT      : ").appendStr(Snap.CloverVersion).appendNewline();
-    Out.appendStr("CrashHelper   : ").appendStr(Snap.PluginVersion).appendNewline();
-    if (Snap.StartTimeUtc[0] != '\0') {
-        Out.appendStr("Started At    : ").appendStr(Snap.StartTimeUtc).appendNewline();
-    }
-    Out.appendStr("Minidump      : ")
-            .appendStr(Payload.DumpPath)
-            .appendStr(DumpOk ? " [OK]" : " [FAILED]")
-            .appendNewline();
-    Out.appendNewline();
-
-    Out.appendStr("--- Crash Summary ---").appendNewline();
-    Out.appendStr("Reason        : ")
-            .appendStr(crashReasonName(Payload.Reason))
-            .appendStr(" (")
-            .appendDec(Payload.Reason)
-            .appendChar(')')
-            .appendNewline();
-
-    if (Payload.SignalNumber != 0) {
-        Out.appendStr("Signal        : ")
-                .appendStr(signalName(Payload.SignalNumber))
-                .appendStr(" (")
-                .appendDec(static_cast<uint64_t>(Payload.SignalNumber))
-                .appendStr(", si_code=")
-                .appendSignedDec(Payload.SigInfo.si_code)
-                .appendChar(')')
-                .appendNewline();
-        Out.appendStr("Fault Address : ")
-                .appendPtr(reinterpret_cast<uint64_t>(Payload.SigInfo.si_addr))
-                .appendNewline();
-    }
-
-    Out.appendStr("Faulting IP   : ");
-    appendAddressWithModule(Out, contextIp(Threads[0].Context), MapsTable);
-    Out.appendNewline();
-
-    if (SafeMessage[0] != '\0')
-        Out.appendStr("Message       : ").appendStr(SafeMessage).appendNewline();
-
-    Out.appendNewline();
-    Out.appendStr("--- Registers (Crashing Thread) ---").appendNewline();
-    appendRegistersReport(Out, Threads[0].Context);
-
-    Out.appendNewline();
-    Out.appendStr("--- Call Stack (Crashing Thread) ---").appendNewline();
-    appendCallStackReport(Out, Threads[0].Context);
-
-    if (Snap.LoadedPlugins[0] != '\0') {
-        Out.appendNewline();
-        Out.appendStr("--- Loaded CloverNT Plugins ---").appendNewline();
-        Out.appendStr(Snap.LoadedPlugins).appendNewline();
-    }
-
-    const int LogFd = open(Payload.ReportPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (LogFd < 0)
-        return false;
-
-    const char* Data      = Out.c_str();
-    size_t      Remaining = Out.size();
-    bool        WriteOk   = true;
-    while (Remaining > 0) {
-        const ssize_t Written = write(LogFd, Data, Remaining);
-        if (Written < 0 && errno == EINTR)
-            continue;
-        if (Written <= 0) {
-            WriteOk = false;
-            break;
-        }
-        Data += Written;
-        Remaining -= static_cast<size_t>(Written);
-    }
-    fsync(LogFd);
-    close(LogFd);
-    return WriteOk;
-}
-
-int ChildArtifactBuilder::run() noexcept {
-    if (!Arena.init(ArenaCapacity))
-        return 0;
-
-    Scratch = static_cast<uint8_t*>(Arena.alloc(CopyChunkBytes, 16));
-    if (Scratch == nullptr)
-        return 0;
-
-    collectThreads();
-    if (Threads == nullptr || ThreadCount == 0)
-        return 0;
-
-    Memory.init(Payload.Pid, &Payload);
-    readSafeCallerMessage();
-
-    MapsText = readProcPidFile("maps", MapsSize);
-    if (MapsText != nullptr) {
-        MapsTable.parseMaps(MapsText, MapsSize, Arena);
-        MapsTable.collectModules(Memory, Arena, Scratch, CopyChunkBytes);
-    }
-
-    const bool DumpOk   = generateMinidump();
-    const bool ReportOk = generateDiagnosticReport(DumpOk);
-
-    int ResultMask = 0;
-    if (DumpOk)
-        ResultMask |= ChildDumpOkBit;
-    if (ReportOk)
-        ResultMask |= ChildReportOkBit;
-    return ResultMask;
 }
 
 int writeLinuxCrashArtifacts(const LinuxCrashPayload& Payload) noexcept {
