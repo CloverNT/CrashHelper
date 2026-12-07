@@ -63,6 +63,7 @@ struct BackendOptions {
 };
 
 struct RuntimeSnapshot {
+    char RuntimeMode[32]     = "unknown";
     char QQVersion[64]       = "unknown";
     char CloverVersion[64]   = "unknown";
     char PluginVersion[64]   = "0.1.0";

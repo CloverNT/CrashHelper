@@ -1,5 +1,19 @@
 cmake_minimum_required(VERSION 4.0)
 
+set(CLOVER_RUNTIME_MODE "desktop" CACHE STRING "CloverCore target runtime mode used during build (desktop or headless)")
+set_property(CACHE CLOVER_RUNTIME_MODE PROPERTY STRINGS desktop headless)
+if (NOT CLOVER_RUNTIME_MODE STREQUAL "desktop" AND NOT CLOVER_RUNTIME_MODE STREQUAL "headless")
+    message(FATAL_ERROR "Invalid CLOVER_RUNTIME_MODE='${CLOVER_RUNTIME_MODE}' (expected 'desktop' or 'headless')")
+endif ()
+
+if (CLOVER_RUNTIME_MODE STREQUAL "headless" AND WIN32)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+endif ()
+
+if (NOT DEFINED CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif ()
+
 set(CLOVER_MANIFEST_IN "${CMAKE_CURRENT_SOURCE_DIR}/clover.json.in")
 file(READ "${CLOVER_MANIFEST_IN}" CLOVER_MANIFEST)
 string(JSON PLUGIN_NAME GET "${CLOVER_MANIFEST}" name)
@@ -14,7 +28,9 @@ endif ()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CRASHHELPER_BUILD_TESTS "Build standalone crash backend self-test executable" OFF)
 
@@ -81,15 +97,18 @@ set(CRASHHELPER_PLUGIN_SOURCES
 add_library(${PROJECT_NAME} SHARED ${CRASHHELPER_PLUGIN_SOURCES})
 set_target_properties(${PROJECT_NAME} PROPERTIES
         PREFIX ""
+        C_VISIBILITY_PRESET hidden
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON
+        BUILD_WITH_INSTALL_RPATH ON
 )
-get_target_property(_clover_runtime_includes CloverNT::Runtime INTERFACE_INCLUDE_DIRECTORIES)
 
 target_include_directories(${PROJECT_NAME} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        "${clovercore_SOURCE_DIR}/include"
-        ${_clover_runtime_includes}
+        $<TARGET_PROPERTY:CloverCore,INTERFACE_INCLUDE_DIRECTORIES>
+)
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
+        $<TARGET_PROPERTY:CloverNT::Runtime,INTERFACE_INCLUDE_DIRECTORIES>
 )
 if (EXISTS "${CMAKE_BINARY_DIR}/_libcxx_guard")
     target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${CMAKE_BINARY_DIR}/_libcxx_guard")
@@ -100,14 +119,14 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
         $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
 )
 if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc /W4)
+    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc /utf-8 /Zc:__cplusplus /W4)
 else ()
     target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra)
 endif ()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 if (WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE CloverCore CloverNT::Runtime)
+    target_link_libraries(${PROJECT_NAME} PRIVATE CloverCore)
 else ()
     target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--exclude-libs,ALL")
 endif ()
@@ -133,7 +152,7 @@ if (CRASHHELPER_BUILD_TESTS)
             $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
     )
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        target_compile_options(CrashHelperSelfTest PRIVATE /EHsc /W4)
+        target_compile_options(CrashHelperSelfTest PRIVATE /EHsc /utf-8 /Zc:__cplusplus /W4)
     else ()
         target_compile_options(CrashHelperSelfTest PRIVATE -Wall -Wextra)
     endif ()

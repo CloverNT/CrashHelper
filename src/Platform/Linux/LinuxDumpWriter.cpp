@@ -837,7 +837,12 @@ bool ChildArtifactBuilder::writeCommentStream() noexcept {
     if (Payload.SignalNumber != 0) {
         Out.appendStr(" si_addr=").appendPtr(reinterpret_cast<uint64_t>(Payload.SigInfo.si_addr));
     }
-    Out.appendStr(" qq=").appendStr(Snap.QQVersion).appendStr(" clover=").appendStr(Snap.CloverVersion);
+    Out.appendStr(" mode=")
+            .appendStr(Snap.RuntimeMode)
+            .appendStr(" qq=")
+            .appendStr(Snap.QQVersion)
+            .appendStr(" clover=")
+            .appendStr(Snap.CloverVersion);
     if (SafeMessage[0] != '\0')
         Out.appendStr(" msg=").appendStr(SafeMessage);
 
@@ -904,9 +909,8 @@ bool ChildArtifactBuilder::generateDiagnosticReport(const bool DumpOk) noexcept 
     if (ReportBuf == nullptr)
         return false;
 
-    const auto& [QQVersion, CloverVersion, PluginVersion, StartTimeUtc, LoadedPlugins] =
-            RuntimeSnapshotStore::instance().current();
-    FixedBufferWriter Out(ReportBuf, ReportBufferBytes);
+    const RuntimeSnapshot& Snap = RuntimeSnapshotStore::instance().current();
+    FixedBufferWriter      Out(ReportBuf, ReportBufferBytes);
 
     Out.appendStr("=== CrashHelper Diagnostic Report ===").appendNewline();
     Out.appendStr("Timestamp     : ");
@@ -930,11 +934,12 @@ bool ChildArtifactBuilder::generateDiagnosticReport(const bool DumpOk) noexcept 
             .appendDec(ThreadCount)
             .appendChar(')')
             .appendNewline();
-    Out.appendStr("QQ Version    : ").appendStr(QQVersion).appendNewline();
-    Out.appendStr("CloverNT      : ").appendStr(CloverVersion).appendNewline();
-    Out.appendStr("CrashHelper   : ").appendStr(PluginVersion).appendNewline();
-    if (StartTimeUtc[0] != '\0') {
-        Out.appendStr("Started At    : ").appendStr(StartTimeUtc).appendNewline();
+    Out.appendStr("Runtime Mode  : ").appendStr(Snap.RuntimeMode).appendNewline();
+    Out.appendStr("QQ Version    : ").appendStr(Snap.QQVersion).appendNewline();
+    Out.appendStr("CloverNT      : ").appendStr(Snap.CloverVersion).appendNewline();
+    Out.appendStr("CrashHelper   : ").appendStr(Snap.PluginVersion).appendNewline();
+    if (Snap.StartTimeUtc[0] != '\0') {
+        Out.appendStr("Started At    : ").appendStr(Snap.StartTimeUtc).appendNewline();
     }
     Out.appendStr("Minidump      : ")
             .appendStr(Payload.DumpPath)
@@ -979,10 +984,10 @@ bool ChildArtifactBuilder::generateDiagnosticReport(const bool DumpOk) noexcept 
     Out.appendStr("--- Call Stack (Crashing Thread) ---").appendNewline();
     appendCallStackReport(Out, Threads[0].Context);
 
-    if (LoadedPlugins[0] != '\0') {
+    if (Snap.LoadedPlugins[0] != '\0') {
         Out.appendNewline();
         Out.appendStr("--- Loaded CloverNT Plugins ---").appendNewline();
-        Out.appendStr(LoadedPlugins).appendNewline();
+        Out.appendStr(Snap.LoadedPlugins).appendNewline();
     }
 
     const int LogFd = open(Payload.ReportPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);

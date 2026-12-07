@@ -9,11 +9,11 @@
 #include <mutex>
 #include <string>
 
+#include <CloverNT/API/HostEnv.hpp>
 #include <CloverNT/API/Logger.hpp>
 #include <CloverNT/API/Plugin/PluginBase.hpp>
 #include <CloverNT/API/Plugin/PluginManager.hpp>
 #include <CloverNT/API/Plugin/RegisterHelper.hpp>
-#include <CloverNT/Runtime/Kernel.hpp>
 
 #if defined(_WIN32)
     #include <windows.h>
@@ -36,6 +36,19 @@ static void emitEmergencyStderr(const char* Text, size_t Len) noexcept {
     const ssize_t Unused = write(STDERR_FILENO, Text, Len);
     (void) Unused;
 #endif
+}
+
+static std::string_view queryHostSelfVersion() noexcept {
+#if defined(_WIN32)
+    using SelfVersionFn = const char*(__cdecl*)();
+#else
+    using SelfVersionFn = const char* (*)();
+#endif
+    const auto Fn = reinterpret_cast<SelfVersionFn>(CloverNT::Host::resolveHostSymbol("CloverSelfVersion"));
+    if (Fn == nullptr)
+        return {};
+    const char* Ver = Fn();
+    return Ver != nullptr ? std::string_view{Ver} : std::string_view{};
 }
 
 static void onAfterCrashArtifacts(const char* DumpPathUtf8,
@@ -97,9 +110,10 @@ namespace {
             if (!OwnerPtr || OwnerPtr->name() != name())
                 OwnerPtr = CloverNT::Plugin::PluginManager::getPlugin(name());
 
+            const std::string OwnerKey = self().ownerKey();
             Guard.arm(
                     OwnerPtr,
-                    name(),
+                    OwnerKey,
                     Config.ProtectHandlers,
                     [this](std::string_view) { refreshRuntimeSnapshot(); },
                     logger());
@@ -112,7 +126,9 @@ namespace {
 #endif
 
             BackendActive = true;
-            logger().info("CrashHelper active — dumps & reports directory: {}", DumpDirUtf8);
+            logger().info("CrashHelper active (mode={}) — dumps & reports directory: {}",
+                          CloverNT::Host::runtimeModeName(),
+                          DumpDirUtf8);
             return true;
         }
 
@@ -140,11 +156,21 @@ namespace {
                 std::lock_guard Lock(SnapshotMutex);
                 RuntimeSnapshot Snap{};
 
-                if (const std::string_view QqVer = CloverNT::Runtime::Kernel::qqVersion(); !QqVer.empty()) {
-                    RuntimeSnapshotStore::copyTruncated(Snap.QQVersion, sizeof(Snap.QQVersion), QqVer);
+                const auto HostEnv = env();
+                if (!HostEnv.mode.empty()) {
+                    RuntimeSnapshotStore::copyTruncated(Snap.RuntimeMode, sizeof(Snap.RuntimeMode), HostEnv.mode);
+                } else {
+                    RuntimeSnapshotStore::copyTruncated(
+                            Snap.RuntimeMode, sizeof(Snap.RuntimeMode), CloverNT::Host::runtimeModeName());
                 }
 
-                if (const std::string_view CloverVer = CloverNT::Runtime::Kernel::selfVersion(); !CloverVer.empty()) {
+                if (!HostEnv.qqVersion.empty()) {
+                    RuntimeSnapshotStore::copyTruncated(Snap.QQVersion, sizeof(Snap.QQVersion), HostEnv.qqVersion);
+                } else if (!HostEnv.buildId.empty()) {
+                    RuntimeSnapshotStore::copyTruncated(Snap.QQVersion, sizeof(Snap.QQVersion), HostEnv.buildId);
+                }
+
+                if (const std::string_view CloverVer = queryHostSelfVersion(); !CloverVer.empty()) {
                     RuntimeSnapshotStore::copyTruncated(Snap.CloverVersion, sizeof(Snap.CloverVersion), CloverVer);
                 }
 
@@ -156,21 +182,21 @@ namespace {
                 RuntimeSnapshotStore::copyTruncated(Snap.StartTimeUtc, sizeof(Snap.StartTimeUtc), StartupTimeUtc);
 
                 FixedBufferWriter PluginsWriter(Snap.LoadedPlugins, sizeof(Snap.LoadedPlugins));
-                const auto        Listings   = CloverNT::Plugin::PluginManager::scan();
+                const auto        Loaded     = CloverNT::Plugin::PluginManager::plugins();
                 size_t            Count      = 0;
                 bool              SelfListed = false;
-                for (const auto& Item: Listings) {
-                    const bool IsSelf = (Item.name == name());
-                    if (!Item.loaded && !IsSelf)
+                for (const auto& Item: Loaded) {
+                    if (!Item || Item->isBuiltin())
                         continue;
+                    const bool IsSelf = (Item->name() == name());
                     if (IsSelf)
                         SelfListed = true;
                     if (Count > 0)
                         PluginsWriter.appendNewline();
-                    PluginsWriter.appendStr("  - ").appendView(Item.name);
-                    if (Item.version) {
-                        const std::string ItemVer = Item.version->toString();
-                        PluginsWriter.appendStr(" v").appendView(ItemVer);
+                    PluginsWriter.appendStr("  - ").appendView(Item->name());
+                    if (const auto& ItemVer = Item->manifest().version) {
+                        const std::string VerStr = ItemVer->toString();
+                        PluginsWriter.appendStr(" v").appendView(VerStr);
                     }
                     ++Count;
                 }

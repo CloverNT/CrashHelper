@@ -107,6 +107,7 @@ int main(const int Argc, char** Argv) {
     const std::string OutDirStr = OutDir.string();
 
     CrashHelper::RuntimeSnapshot Snap{};
+    CrashHelper::RuntimeSnapshotStore::copyTruncated(Snap.RuntimeMode, sizeof(Snap.RuntimeMode), "selftest");
     CrashHelper::RuntimeSnapshotStore::copyTruncated(Snap.QQVersion, sizeof(Snap.QQVersion), "9.9.32-selftest");
     CrashHelper::RuntimeSnapshotStore::copyTruncated(Snap.CloverVersion, sizeof(Snap.CloverVersion), "2.0.0-selftest");
     CrashHelper::RuntimeSnapshotStore::copyTruncated(Snap.PluginVersion, sizeof(Snap.PluginVersion), "0.1.0");

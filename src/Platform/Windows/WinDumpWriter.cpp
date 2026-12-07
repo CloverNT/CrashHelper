@@ -358,6 +358,8 @@ static void composeMinidumpComment(const DumpJob& Job, const RuntimeSnapshot& Sn
             .appendHex(Code, 8, true, true)
             .appendStr(" addr=")
             .appendPtr(Addr)
+            .appendStr(" mode=")
+            .appendStr(Snap.RuntimeMode)
             .appendStr(" qq=")
             .appendStr(Snap.QQVersion)
             .appendStr(" clover=")
@@ -423,6 +425,7 @@ static bool writeReportFile(const DumpJob&         Job,
 #endif
     Out.appendStr("Process ID    : ").appendDec(GetCurrentProcessId()).appendNewline();
     Out.appendStr("Crash Thread  : ").appendDec(Job.CrashThreadId).appendNewline();
+    Out.appendStr("Runtime Mode  : ").appendStr(Snap.RuntimeMode).appendNewline();
     Out.appendStr("QQ Version    : ").appendStr(Snap.QQVersion).appendNewline();
     Out.appendStr("CloverNT      : ").appendStr(Snap.CloverVersion).appendNewline();
     Out.appendStr("CrashHelper   : ").appendStr(Snap.PluginVersion).appendNewline();
