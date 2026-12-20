@@ -21,6 +21,7 @@ struct CrashConfig {
     bool        InterceptCrtErrors = true;
     bool        WindowsFullMemory  = false;
     uint32_t    LinuxMaxStackBytes = 256 * 1024;
+    uint32_t    MacosMaxStackBytes = 256 * 1024;
 
     std::filesystem::path ResolvedDumpDir;
 };

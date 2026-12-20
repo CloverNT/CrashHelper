@@ -40,7 +40,7 @@ static void emitEmergencyStderr(const char* Text, size_t Len) noexcept {
 
 static std::string_view queryHostSelfVersion() noexcept {
 #if defined(_WIN32)
-    using SelfVersionFn = const char*(__cdecl*)();
+    using SelfVersionFn = const char*(__cdecl*) ();
 #else
     using SelfVersionFn = const char* (*)();
 #endif
@@ -91,7 +91,8 @@ namespace {
                                       .WriteCrashReport   = Config.WriteCrashReport,
                                       .AfterDump          = &onAfterCrashArtifacts,
                                       .WindowsFullMemory  = Config.WindowsFullMemory,
-                                      .LinuxMaxStackBytes = Config.LinuxMaxStackBytes};
+                                      .LinuxMaxStackBytes = Config.LinuxMaxStackBytes,
+                                      .MacosMaxStackBytes = Config.MacosMaxStackBytes};
 
 
             if (!Backend::install(Opts)) {

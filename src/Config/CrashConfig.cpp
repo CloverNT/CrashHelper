@@ -22,6 +22,7 @@ static nlohmann::ordered_json serializeConfig(const CrashConfig& Cfg) {
     Json["interceptCrtErrors"] = Cfg.InterceptCrtErrors;
     Json["windowsFullMemory"]  = Cfg.WindowsFullMemory;
     Json["linuxMaxStackBytes"] = Cfg.LinuxMaxStackBytes;
+    Json["macosMaxStackBytes"] = Cfg.MacosMaxStackBytes;
     return Json;
 }
 
@@ -43,6 +44,7 @@ static void sanitizeConfig(CrashConfig& Cfg) {
     constexpr uint32_t MinStackBytes = 16 * 1024;
     constexpr uint32_t MaxStackBytes = 16 * 1024 * 1024;
     Cfg.LinuxMaxStackBytes           = std::clamp(Cfg.LinuxMaxStackBytes, MinStackBytes, MaxStackBytes);
+    Cfg.MacosMaxStackBytes           = std::clamp(Cfg.MacosMaxStackBytes, MinStackBytes, MaxStackBytes);
 }
 
 bool loadOrInitConfig(const std::filesystem::path& ConfigPath,
@@ -69,6 +71,7 @@ bool loadOrInitConfig(const std::filesystem::path& ConfigPath,
                 Cfg.InterceptCrtErrors = Parsed.value("interceptCrtErrors", Cfg.InterceptCrtErrors);
                 Cfg.WindowsFullMemory  = Parsed.value("windowsFullMemory", Cfg.WindowsFullMemory);
                 Cfg.LinuxMaxStackBytes = Parsed.value("linuxMaxStackBytes", Cfg.LinuxMaxStackBytes);
+                Cfg.MacosMaxStackBytes = Parsed.value("macosMaxStackBytes", Cfg.MacosMaxStackBytes);
             } else {
                 Log.warn("Invalid JSON in {}, falling back to defaults", ConfigPath.string());
             }

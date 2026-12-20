@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace CrashHelper::Linux::Mdmp {
+namespace CrashHelper::Mdmp {
 
 inline constexpr uint32_t Signature = 0x504D444DU; // "MDMP"
 inline constexpr uint32_t Version   = 0x0000A793U;
@@ -15,6 +15,7 @@ enum class StreamType : uint32_t {
     Exception  = 6,
     SystemInfo = 7,
     CommentA   = 10,
+    MiscInfo   = 15,
 
     // Breakpad/Crashpad Linux extension streams.
     LinuxCpuInfo    = 0x47670003U,
@@ -24,9 +25,10 @@ enum class StreamType : uint32_t {
     LinuxMaps       = 0x47670009U,
 };
 
-inline constexpr uint16_t CpuArchAmd64  = 9;
-inline constexpr uint16_t CpuArchArm64  = 12;
-inline constexpr uint32_t PlatformLinux = 0x8201U;
+inline constexpr uint16_t CpuArchAmd64   = 9;
+inline constexpr uint16_t CpuArchArm64   = 12;
+inline constexpr uint32_t PlatformMacOsX = 0x8101U;
+inline constexpr uint32_t PlatformLinux  = 0x8201U;
 
 // x86_64 CONTEXT flags (CONTROL | INTEGER | SEGMENTS | FLOATING_POINT).
 inline constexpr uint32_t ContextAmd64Base = 0x00100000U;
@@ -39,8 +41,14 @@ inline constexpr uint32_t ContextArm64Full = ContextArm64Base | 0x1U | 0x2U | 0x
 // CodeView signature 'BpEL' followed by raw ELF GNU Build-ID bytes.
 inline constexpr uint32_t CvSignatureElf = 0x4270454CU;
 
-// Synthetic exception code for explicit FatalError dumps on Linux.
+// CodeView signature 'RSDS' (PDB 7.0), also used by Crashpad/Breakpad/LLDB for Mach-O LC_UUID.
+inline constexpr uint32_t CvSignaturePdb70 = 0x53445352U;
+
+// Synthetic exception code for explicit FatalError dumps on POSIX platforms.
 inline constexpr uint32_t ExceptionCodeDumpRequested = 0xFFFFFFFFU;
+
+// MINIDUMP_MISC1_PROCESS_ID flag for MiscInfo::Flags1.
+inline constexpr uint32_t Misc1ProcessId = 0x00000001U;
 
 #pragma pack(push, 4)
 
@@ -106,6 +114,21 @@ struct Module {
     LocationDescriptor MiscRecord{};
     uint32_t           Reserved0[2] = {};
     uint32_t           Reserved1[2] = {};
+};
+
+struct CvRecordPdb70Header {
+    uint32_t SignatureVal = CvSignaturePdb70;
+    uint8_t  Uuid[16]     = {};
+    uint32_t Age          = 0;
+};
+
+struct MiscInfo {
+    uint32_t SizeOfInfo        = 24;
+    uint32_t Flags1            = 0;
+    uint32_t ProcessId         = 0;
+    uint32_t ProcessCreateTime = 0;
+    uint32_t ProcessUserTime   = 0;
+    uint32_t ProcessKernelTime = 0;
 };
 
 struct ExceptionRecord {
@@ -222,6 +245,8 @@ static_assert(sizeof(Directory) == 12);
 static_assert(sizeof(MemoryDescriptor) == 16);
 static_assert(sizeof(Thread) == 48);
 static_assert(sizeof(Module) == 108);
+static_assert(sizeof(CvRecordPdb70Header) == 24);
+static_assert(sizeof(MiscInfo) == 24);
 static_assert(sizeof(ExceptionStream) == 168);
 static_assert(sizeof(SystemInfo) == 56);
 
@@ -237,10 +262,10 @@ static_assert(offsetof(ContextArm64, NeonRegs) == 0x110);
 static_assert(offsetof(ContextArm64, Bvr) == 0x338);
 static_assert(offsetof(ContextArm64, Wvr) == 0x380);
 
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__arm64__)
 using NativeCpuContext = ContextArm64;
 #else
 using NativeCpuContext = ContextAmd64;
 #endif
 
-} // namespace CrashHelper::Linux::Mdmp
+} // namespace CrashHelper::Mdmp

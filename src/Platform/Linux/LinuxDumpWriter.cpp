@@ -1,7 +1,7 @@
 #include "Platform/Linux/LinuxDumpWriter.h"
 
 #include "Common/CrashTypes.h"
-#include "Platform/Linux/MinidumpSpec.h"
+#include "Common/MinidumpSpec.h"
 #include "Platform/Linux/ProcMaps.h"
 
 #include <cerrno>

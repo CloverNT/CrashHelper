@@ -21,7 +21,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CLOVER_MANIFES
 
 project(${PLUGIN_NAME} LANGUAGES C CXX)
 
-if (NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+if (NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|AppleClang)$")
     message(FATAL_ERROR "This plugin must be compiled with Clang (clang-cl on Windows). Current compiler: ${CMAKE_CXX_COMPILER_ID}")
 endif ()
 
@@ -36,6 +36,13 @@ option(CRASHHELPER_BUILD_TESTS "Build standalone crash backend self-test executa
 
 if (MSVC AND CMAKE_GENERATOR_PLATFORM)
     set(_crashhelper_arch_raw "${CMAKE_GENERATOR_PLATFORM}")
+elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _crashhelper_osx_arch_count)
+    if (_crashhelper_osx_arch_count GREATER 1)
+        message(FATAL_ERROR
+                "CrashHelper builds one architecture at a time; CMAKE_OSX_ARCHITECTURES='${CMAKE_OSX_ARCHITECTURES}'.")
+    endif ()
+    set(_crashhelper_arch_raw "${CMAKE_OSX_ARCHITECTURES}")
 elseif (CMAKE_SYSTEM_PROCESSOR)
     set(_crashhelper_arch_raw "${CMAKE_SYSTEM_PROCESSOR}")
 else ()
@@ -53,6 +60,8 @@ endif ()
 
 if (WIN32)
     set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_WINDOWS)
+elseif (APPLE)
+    set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_MACOS)
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_LINUX)
 else ()
@@ -78,6 +87,12 @@ if (WIN32)
     list(APPEND CRASHHELPER_ENGINE_SOURCES
             src/Platform/Windows/WinCrashBackend.cpp
             src/Platform/Windows/WinDumpWriter.cpp
+    )
+elseif (APPLE)
+    list(APPEND CRASHHELPER_ENGINE_SOURCES
+            src/Platform/MacOS/MachVmMaps.cpp
+            src/Platform/MacOS/MacDumpWriter.cpp
+            src/Platform/MacOS/MacCrashBackend.cpp
     )
 else ()
     list(APPEND CRASHHELPER_ENGINE_SOURCES
@@ -116,6 +131,7 @@ endif ()
 target_compile_definitions(${PROJECT_NAME} PRIVATE
         ${CRASHHELPER_SYSTEM_MACRO}
         ${CRASHHELPER_ARCH_MACRO}
+        $<$<NOT:$<PLATFORM_ID:Windows>>:CloverNT_SYSTEM_POSIX>
         $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
 )
 if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
@@ -127,6 +143,15 @@ endif ()
 target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 if (WIN32)
     target_link_libraries(${PROJECT_NAME} PRIVATE CloverCore)
+elseif (APPLE)
+    set_target_properties(${PROJECT_NAME} PROPERTIES
+            BUILD_RPATH "@loader_path"
+            INSTALL_RPATH "@loader_path"
+    )
+    target_link_options(${PROJECT_NAME} PRIVATE
+            "LINKER:-undefined,dynamic_lookup"
+            $<$<NOT:$<CONFIG:Debug>>:LINKER:-dead_strip>
+    )
 else ()
     target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--exclude-libs,ALL")
 endif ()
@@ -149,6 +174,7 @@ if (CRASHHELPER_BUILD_TESTS)
     target_compile_definitions(CrashHelperSelfTest PRIVATE
             ${CRASHHELPER_SYSTEM_MACRO}
             ${CRASHHELPER_ARCH_MACRO}
+            $<$<NOT:$<PLATFORM_ID:Windows>>:CloverNT_SYSTEM_POSIX>
             $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
     )
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
@@ -160,16 +186,28 @@ if (CRASHHELPER_BUILD_TESTS)
     target_use_libcxx(CrashHelperSelfTest)
 endif ()
 
+set(PLUGIN_ENTRY "${PROJECT_NAME}${CMAKE_SHARED_LIBRARY_SUFFIX}")
 set(PLUGIN_DIST "${CMAKE_BINARY_DIR}/dist/${PROJECT_NAME}")
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUGIN_DIST}"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${PLUGIN_DIST}/"
-        VERBATIM)
+if (APPLE)
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND /usr/bin/codesign --force --sign - --timestamp=none "$<TARGET_FILE:${PROJECT_NAME}>"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUGIN_DIST}"
+            COMMAND ${CMAKE_COMMAND} -E rm -f "${PLUGIN_DIST}/${PLUGIN_ENTRY}"
+            COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:${PROJECT_NAME}>" "${PLUGIN_DIST}/${PLUGIN_ENTRY}"
+            COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${PLUGIN_DIST}/${PLUGIN_ENTRY}"
+            VERBATIM)
+else ()
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUGIN_DIST}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${PLUGIN_DIST}/"
+            VERBATIM)
+endif ()
 
 if (WIN32)
     set(PLUGIN_PLATFORM "windows")
+elseif (APPLE)
+    set(PLUGIN_PLATFORM "macos")
 else ()
     set(PLUGIN_PLATFORM "linux")
 endif ()
-set(PLUGIN_ENTRY "${PROJECT_NAME}${CMAKE_SHARED_LIBRARY_SUFFIX}")
 configure_file("${CLOVER_MANIFEST_IN}" "${PLUGIN_DIST}/clover.json" @ONLY)

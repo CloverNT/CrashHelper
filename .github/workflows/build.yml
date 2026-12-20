@@ -28,6 +28,8 @@ jobs:
           - { os: windows, arch: arm64, runner: windows-11-arm,   label: "Windows ARM64", slot: "windows-arm64" }
           - { os: linux,   arch: x64,   runner: ubuntu-latest,    label: "Linux x64",     slot: "linux-x64" }
           - { os: linux,   arch: arm64, runner: ubuntu-24.04-arm, label: "Linux ARM64",   slot: "linux-arm64" }
+          - { os: macos,   arch: x64,   runner: macos-26-intel,   label: "macOS x64",     slot: "macos-x64" }
+          - { os: macos,   arch: arm64, runner: macos-26,         label: "macOS ARM64",   slot: "macos-arm64" }
     runs-on: ${{ matrix.target.runner }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -62,6 +64,10 @@ jobs:
           sudo /tmp/llvm.sh ${{ env.LLVM_VERSION }}
           sudo apt-get install -y ninja-build binutils
 
+      - name: Install Ninja (macOS)
+        if: matrix.target.os == 'macos'
+        run: command -v ninja >/dev/null 2>&1 || brew install --quiet ninja
+
       - name: Configure (Windows)
         if: matrix.target.os == 'windows'
         run: >-
@@ -78,6 +84,16 @@ jobs:
           -D CMAKE_BUILD_TYPE=Release
           -D CRASHHELPER_BUILD_TESTS=ON
           -D CMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} -D CMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
+          -D QQNT_SDK_GITHUB_TOKEN=${{ github.token }}
+
+      - name: Configure (macOS)
+        if: matrix.target.os == 'macos'
+        run: >-
+          cmake -S . -B build -G Ninja
+          -D CMAKE_BUILD_TYPE=Release
+          -D CRASHHELPER_BUILD_TESTS=ON
+          -D CMAKE_C_COMPILER=clang -D CMAKE_CXX_COMPILER=clang++
+          -D CMAKE_OSX_ARCHITECTURES=${{ matrix.target.arch == 'arm64' && 'arm64' || 'x86_64' }}
           -D QQNT_SDK_GITHUB_TOKEN=${{ github.token }}
 
       - name: Build
@@ -110,6 +126,17 @@ jobs:
             fi
           done
 
+      - name: Verify unified binary symbols (macOS)
+        if: matrix.target.os == 'macos'
+        run: |
+          undef="$(nm -u build/dist/CrashHelper/CrashHelper.dylib)"
+          for sym in CloverQQVersion _CloverQQVersion CloverSelfVersion _CloverSelfVersion CloverPluginsDirectory _CloverPluginsDirectory; do
+            if grep -qw "$sym" <<< "$undef"; then
+              echo "Unexpected direct CloverLoader symbol import in CrashHelper.dylib: $sym" >&2
+              exit 1
+            fi
+          done
+
       - name: Self-test (Windows)
         if: matrix.target.os == 'windows'
         shell: pwsh
@@ -121,9 +148,21 @@ jobs:
           ./build/CrashHelperSelfTest lifecycle
           ./build/CrashHelperSelfTest wasm_trap
 
+      - name: Self-test (macOS)
+        if: matrix.target.os == 'macos'
+        run: |
+          ./build/CrashHelperSelfTest lifecycle
+          ./build/CrashHelperSelfTest wasm_trap
+
       - name: Strip (Linux)
         if: matrix.target.os == 'linux'
         run: strip --strip-unneeded build/dist/CrashHelper/CrashHelper.so
+
+      - name: Strip (macOS)
+        if: matrix.target.os == 'macos'
+        run: |
+          strip -x build/dist/CrashHelper/CrashHelper.dylib
+          codesign --force --sign - --timestamp=none build/dist/CrashHelper/CrashHelper.dylib
 
       - name: Upload plugin
         uses: actions/upload-artifact@v7

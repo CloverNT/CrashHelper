@@ -60,6 +60,9 @@ struct BackendOptions {
 
     int      LinuxFatalExitStatus = 250;
     uint32_t LinuxMaxStackBytes   = 256 * 1024;
+
+    int      MacosFatalExitStatus = 250;
+    uint32_t MacosMaxStackBytes   = 256 * 1024;
 };
 
 struct RuntimeSnapshot {

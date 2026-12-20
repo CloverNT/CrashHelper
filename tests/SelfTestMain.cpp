@@ -16,6 +16,9 @@
 #else
     #include <sys/mman.h>
     #include <unistd.h>
+    #if !defined(MAP_ANONYMOUS) && defined(MAP_ANON)
+        #define MAP_ANONYMOUS MAP_ANON
+    #endif
 #endif
 
 namespace {
@@ -131,7 +134,8 @@ int main(const int Argc, char** Argv) {
             return 4;
         }
         CrashHelper::Backend::setFirstChanceSignalHandler([](int Signo, siginfo_t* Info, void*) -> bool {
-            if (Signo == SIGSEGV && Info != nullptr && Info->si_addr == const_cast<int*>(InvalidPagePtr)) {
+            if ((Signo == SIGSEGV || Signo == SIGBUS) && Info != nullptr &&
+                Info->si_addr == const_cast<int*>(InvalidPagePtr)) {
                 mprotect(const_cast<int*>(InvalidPagePtr), 4096, PROT_READ | PROT_WRITE);
                 return true;
             }
