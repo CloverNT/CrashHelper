@@ -34,40 +34,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(CRASHHELPER_BUILD_TESTS "Build standalone crash backend self-test executable" OFF)
 
-if (MSVC AND CMAKE_GENERATOR_PLATFORM)
-    set(_crashhelper_arch_raw "${CMAKE_GENERATOR_PLATFORM}")
-elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
-    list(LENGTH CMAKE_OSX_ARCHITECTURES _crashhelper_osx_arch_count)
-    if (_crashhelper_osx_arch_count GREATER 1)
-        message(FATAL_ERROR
-                "CrashHelper builds one architecture at a time; CMAKE_OSX_ARCHITECTURES='${CMAKE_OSX_ARCHITECTURES}'.")
-    endif ()
-    set(_crashhelper_arch_raw "${CMAKE_OSX_ARCHITECTURES}")
-elseif (CMAKE_SYSTEM_PROCESSOR)
-    set(_crashhelper_arch_raw "${CMAKE_SYSTEM_PROCESSOR}")
-else ()
-    set(_crashhelper_arch_raw "${CMAKE_HOST_SYSTEM_PROCESSOR}")
-endif ()
-string(TOLOWER "${_crashhelper_arch_raw}" _crashhelper_arch_lower)
-
-if (_crashhelper_arch_lower MATCHES "^(arm64|aarch64)$")
-    set(CRASHHELPER_ARCH_MACRO CloverNT_ARCH_ARM64)
-elseif (_crashhelper_arch_lower MATCHES "^(x86_64|amd64|x64)$")
-    set(CRASHHELPER_ARCH_MACRO CloverNT_ARCH_X64)
-else ()
-    message(FATAL_ERROR "Unsupported target architecture: ${_crashhelper_arch_raw} (expected x64 or ARM64)")
-endif ()
-
-if (WIN32)
-    set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_WINDOWS)
-elseif (APPLE)
-    set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_MACOS)
-elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(CRASHHELPER_SYSTEM_MACRO CloverNT_SYSTEM_LINUX)
-else ()
-    message(FATAL_ERROR "Unsupported operating system: ${CMAKE_SYSTEM_NAME}")
-endif ()
-
 include(FetchContent)
 set(CLOVERNT_GENERATE_DTS OFF CACHE BOOL "" FORCE)
 set(CLOVERNT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -120,29 +86,20 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 target_include_directories(${PROJECT_NAME} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        $<TARGET_PROPERTY:CloverCore,INTERFACE_INCLUDE_DIRECTORIES>
-)
-target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
-        $<TARGET_PROPERTY:CloverNT::Runtime,INTERFACE_INCLUDE_DIRECTORIES>
-)
-if (EXISTS "${CMAKE_BINARY_DIR}/_libcxx_guard")
-    target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${CMAKE_BINARY_DIR}/_libcxx_guard")
-endif ()
-target_compile_definitions(${PROJECT_NAME} PRIVATE
-        ${CRASHHELPER_SYSTEM_MACRO}
-        ${CRASHHELPER_ARCH_MACRO}
-        $<$<NOT:$<PLATFORM_ID:Windows>>:CloverNT_SYSTEM_POSIX>
-        $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
+        $<TARGET_PROPERTY:CloverNT::Core,INTERFACE_INCLUDE_DIRECTORIES>
 )
 if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc /utf-8 /Zc:__cplusplus /W4)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W4)
 else ()
     target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra)
 endif ()
 
-target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(${PROJECT_NAME} PRIVATE
+        CloverNT::CompileOptions
+        nlohmann_json::nlohmann_json
+)
 if (WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE CloverCore)
+    target_link_libraries(${PROJECT_NAME} PRIVATE CloverNT::Core)
 elseif (APPLE)
     set_target_properties(${PROJECT_NAME} PROPERTIES
             BUILD_RPATH "@loader_path"
@@ -156,9 +113,6 @@ else ()
     target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--exclude-libs,ALL")
 endif ()
 
-set(LIBCXX_GITHUB_REPO "CloverNT/libcxx-build")
-set(LIBCXX_ABI_NAMESPACE "__Cr")
-include("${clovercore_SOURCE_DIR}/cmake/Libc++.cmake")
 target_use_libcxx(${PROJECT_NAME})
 
 if (CRASHHELPER_BUILD_TESTS)
@@ -168,21 +122,15 @@ if (CRASHHELPER_BUILD_TESTS)
             ${CRASHHELPER_ENGINE_SOURCES}
     )
     target_include_directories(CrashHelperSelfTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    if (EXISTS "${CMAKE_BINARY_DIR}/_libcxx_guard")
-        target_include_directories(CrashHelperSelfTest SYSTEM PRIVATE "${CMAKE_BINARY_DIR}/_libcxx_guard")
-    endif ()
-    target_compile_definitions(CrashHelperSelfTest PRIVATE
-            ${CRASHHELPER_SYSTEM_MACRO}
-            ${CRASHHELPER_ARCH_MACRO}
-            $<$<NOT:$<PLATFORM_ID:Windows>>:CloverNT_SYSTEM_POSIX>
-            $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN NOMINMAX>
-    )
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
-        target_compile_options(CrashHelperSelfTest PRIVATE /EHsc /utf-8 /Zc:__cplusplus /W4)
+        target_compile_options(CrashHelperSelfTest PRIVATE /W4)
     else ()
         target_compile_options(CrashHelperSelfTest PRIVATE -Wall -Wextra)
     endif ()
-    target_link_libraries(CrashHelperSelfTest PRIVATE Threads::Threads)
+    target_link_libraries(CrashHelperSelfTest PRIVATE
+            CloverNT::CompileOptions
+            Threads::Threads
+    )
     target_use_libcxx(CrashHelperSelfTest)
 endif ()
 

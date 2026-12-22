@@ -44,7 +44,7 @@ static std::string_view queryHostSelfVersion() noexcept {
 #else
     using SelfVersionFn = const char* (*)();
 #endif
-    const auto Fn = reinterpret_cast<SelfVersionFn>(CloverNT::Host::resolveHostSymbol("CloverSelfVersion"));
+    const auto Fn = reinterpret_cast<SelfVersionFn>(CloverNT::Host::ResolveHostSymbol("CloverSelfVersion"));
     if (Fn == nullptr)
         return {};
     const char* Ver = Fn();
@@ -128,7 +128,7 @@ namespace {
 
             BackendActive = true;
             logger().info("CrashHelper active (mode={}) — dumps & reports directory: {}",
-                          CloverNT::Host::runtimeModeName(),
+                          CloverNT::Host::GetRuntimeModeName(),
                           DumpDirUtf8);
             return true;
         }
@@ -162,7 +162,7 @@ namespace {
                     RuntimeSnapshotStore::copyTruncated(Snap.RuntimeMode, sizeof(Snap.RuntimeMode), HostEnv.mode);
                 } else {
                     RuntimeSnapshotStore::copyTruncated(
-                            Snap.RuntimeMode, sizeof(Snap.RuntimeMode), CloverNT::Host::runtimeModeName());
+                            Snap.RuntimeMode, sizeof(Snap.RuntimeMode), CloverNT::Host::GetRuntimeModeName());
                 }
 
                 if (!HostEnv.qqVersion.empty()) {

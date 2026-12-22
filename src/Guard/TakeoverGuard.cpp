@@ -7,8 +7,8 @@
 #include <cctype>
 #include <string>
 
-#include <CloverNT/API/Events/BuiltInEvents.hpp>
 #include <CloverNT/API/Events/EventBus.hpp>
+#include <CloverNT/API/Events/PlatformEvents.hpp>
 #include <CloverNT/API/Logger.hpp>
 
 #if !defined(_WIN32)
@@ -114,7 +114,7 @@ void TakeoverGuard::arm(const std::shared_ptr<CloverNT::Plugin::Plugin>& Owner,
 #if defined(_WIN32)
         const auto UefTarget = resolveKernelSymbol("UnhandledExceptionFilter",
                                                    reinterpret_cast<const void*>(&UnhandledExceptionFilter));
-        if (auto Hook = CloverNT::Memory::Hook::Inline::create<UnhandledFilterApiSig>(
+        if (auto Hook = CloverNT::Memory::Hook::Inline::Create<UnhandledFilterApiSig>(
                     UefTarget, &detourUnhandledExceptionFilter, {.owner = Owner})) {
             UnhandledFilterHook.emplace(std::move(*Hook));
         } else {
@@ -123,7 +123,7 @@ void TakeoverGuard::arm(const std::shared_ptr<CloverNT::Plugin::Plugin>& Owner,
 
         const auto RffTarget =
                 resolveKernelSymbol("RaiseFailFastException", reinterpret_cast<const void*>(&RaiseFailFastException));
-        if (auto Hook = CloverNT::Memory::Hook::Inline::create<RaiseFailFastApiSig>(
+        if (auto Hook = CloverNT::Memory::Hook::Inline::Create<RaiseFailFastApiSig>(
                     RffTarget, &detourRaiseFailFastException, {.owner = Owner})) {
             RaiseFailFastHook.emplace(std::move(*Hook));
         } else {
@@ -131,7 +131,7 @@ void TakeoverGuard::arm(const std::shared_ptr<CloverNT::Plugin::Plugin>& Owner,
         }
 #else
         const auto SigactTarget = resolveLibcSymbol("sigaction", reinterpret_cast<const void*>(&sigaction));
-        if (auto Hook = CloverNT::Memory::Hook::Inline::create<SigactionSig>(
+        if (auto Hook = CloverNT::Memory::Hook::Inline::Create<SigactionSig>(
                     SigactTarget, &detourSigaction, {.owner = Owner})) {
             SigactionHook.emplace(std::move(*Hook));
         } else {
@@ -139,7 +139,7 @@ void TakeoverGuard::arm(const std::shared_ptr<CloverNT::Plugin::Plugin>& Owner,
         }
 
         const auto SignalTarget = resolveLibcSymbol("signal", reinterpret_cast<const void*>(&signal));
-        if (auto Hook = CloverNT::Memory::Hook::Inline::create<SignalApiSig>(
+        if (auto Hook = CloverNT::Memory::Hook::Inline::Create<SignalApiSig>(
                     SignalTarget, &detourSignal, {.owner = Owner})) {
             SignalHook.emplace(std::move(*Hook));
         } else {
